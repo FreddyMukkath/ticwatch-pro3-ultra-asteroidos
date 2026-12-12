@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# your settings, backups, logs, ssh key (see local.conf.example)
+private/
+# vendor firmware: never commit
+firmware/
+backups/

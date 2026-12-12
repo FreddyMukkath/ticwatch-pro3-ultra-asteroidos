@@ -1,0 +1,6 @@
+# Copy to private/local.conf (git-ignored) and fill in. Read by watchlink.sh and the scripts that use
+# it; a non-empty environment variable of the same name wins.
+# adb serial of the watch (adb devices): the default target
+WATCH_SERIAL=
+# Devices the scripts must never touch, such as your own phone: space-separated adb/fastboot serials
+PROTECTED_SERIALS=""
