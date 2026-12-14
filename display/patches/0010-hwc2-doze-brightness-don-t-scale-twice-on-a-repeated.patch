@@ -1,0 +1,26 @@
+From 8449b8c0acc69fab22c01a8e38f769ebfb319ec4 Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 18:26:57 +0000
+Subject: [PATCH 10/11] hwc2: doze brightness: don't scale twice on a repeated
+ sleepDisplay(true)
+
+---
+ hwcomposer/hwcomposer_backend_v20.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer_backend_v20.cpp b/hwcomposer/hwcomposer_backend_v20.cpp
+index 082cdad..7438fe1 100644
+--- a/hwcomposer/hwcomposer_backend_v20.cpp
++++ b/hwcomposer/hwcomposer_backend_v20.cpp
+@@ -399,8 +399,9 @@ HwComposerBackend_v20::sleepDisplay(bool sleep)
+ 
+         m_dozing = m_ambientMode;
+ 
+-        // Lower the backlight first, so the panel never shows the full value in idle mode.
+-        if (m_ambientMode && m_dozeBrightnessPercent > 0) {
++        // Lower the backlight first, so the panel never shows the full value in idle mode. Only once:
++        // a second sleep call while already lowered must not scale it again.
++        if (m_ambientMode && m_dozeBrightnessPercent > 0 && m_savedBrightness < 0) {
+             int current = readBacklight(m_backlightPath);
+             if (current > 0) {
+                 int scaled = qMax(1, (current * m_dozeBrightnessPercent + 50) / 100);

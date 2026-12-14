@@ -16,6 +16,21 @@ It worked: unlocked, downgraded (39/39 partitions), full backup of 51 partitions
 2.2-nightly installed for good. **Do this at your own risk.** The downgrade writes `sbl1`, `aboot`
 and `tz`, and there is no public Qualcomm EDL loader for this watch, so a failure there may be permanent.
 
+## After the install: fixes and notes
+
+- [`display/`](display/README.md): **always-on display fixes.** A rebuilt display plugin (patch for
+  AsteroidOS's qt6-qpa-hwcomposer-plugin) removes the blink at every always-on update, and a small root
+  service, `panel-idle-guard`, stops always-on from turning about twice as bright a moment after it starts.
+  Both come from the panel's low-power idle mode. Build script, test script, installer and measurements.
+- [`ESSENTIAL-MODE-AND-PEDOMETER.md`](ESSENTIAL-MODE-AND-PEDOMETER.md): the sensor hub (nanohub MCU) and the
+  second, monochrome display. Mobvoi's **Essential mode** works on AsteroidOS through AsteroidOS's own
+  `lcd-tools` (it needs root); a time-sync storm fixed; how steps reach a watch face. Tools in `mcu/`:
+  `essential-test.sh` (the test, refuses on the charger), `stepprobe/` (prints step-counter readings),
+  `qmlprobe/` (runs a non-visual QML file with the watch's modules) and a sensorfw client patch.
+- [`FLICKER-AND-ROOT-FILES.md`](FLICKER-AND-ROOT-FILES.md): where the always-on blink and drift come from (a
+  launcher bug makes every face drift by up to ±45 px after a boot), and what the Android folders in `/` are
+  (needed; deleting them frees almost nothing).
+
 ## Tools
 
 All of them name the device with `-s <serial>` on every command and refuse any serial listed in
@@ -47,12 +62,15 @@ network. `wifi-debug.sh setup` turns password logins off and installs a key.
 - [Kali NetHunter on the TicWatch Pro 3](https://www.kali.org/docs/nethunter/installing-nethunter-on-the-ticwatch-pro-3/)
 - [AsteroidOS wiki: Rubyfish](https://wiki.asteroidos.org/index.php/Rubyfish)
 
-The apps and round keyboard I wrote for the watch afterwards are in separate repos:
+The apps, watch faces and round keyboard I wrote for the watch afterwards are in separate repos:
 [asteroid-watch-apps](https://github.com/FreddyMukkath/asteroid-watch-apps) (Recorder, Files, Gallery,
-Transfer) and [asteroid-roundkeyboard](https://github.com/FreddyMukkath/asteroid-roundkeyboard).
+Transfer with the watch as a network drive, Essential, Player, and 21 watch faces) and
+[asteroid-roundkeyboard](https://github.com/FreddyMukkath/asteroid-roundkeyboard).
 
 ## Licence
 
-GPL-3.0-only (see `LICENSE`).
+GPL-3.0-only (see `LICENSE`), except `display/patches/`: patches to mer-hybris/qt5-qpa-hwcomposer-plugin
+(LGPL-2.1), where 0001–0007 are meta-asteroid's (by their authors) and 0008–0011 are mine under the
+plugin's licence; and `mcu/sensorfw-*.patch`, a patch to sensorfw (LGPL-2.1).
 
 Made with Claude Code (Anthropic) as a pair programmer.

@@ -1,0 +1,36 @@
+From 23952ea96111c237dc1542f21be8855306653bf2 Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 13:47:59 +0000
+Subject: [PATCH] qt-api: send the session id only after the server's tag
+ (fixes lost sessions)
+
+---
+ qt-api/socketreader.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/qt-api/socketreader.cpp b/qt-api/socketreader.cpp
+index 8772ad9..2c913bc 100644
+--- a/qt-api/socketreader.cpp
++++ b/qt-api/socketreader.cpp
+@@ -64,11 +64,17 @@ bool SocketReader::initiateConnection(int sessionId)
+         return false;
+     }
+ 
++    // Wait for the server's one-byte tag before sending the session id. The server only starts listening
++    // for the id (readyRead) when it accepts the connection and sends the tag; an id that arrives earlier
++    // can be buffered without a readyRead the server ever sees, so the session is never registered
++    // ("Socket connection for session N hasn't been estabilished") and no data reaches this client.
++    readSocketTag();
++
+     if (socket_->write((const char*)&sessionId, sizeof(sessionId)) != sizeof(sessionId)) {
+         qDebug() << "[SOCKETREADER]: SessionId write failed: " << socket_->errorString();
+     }
+     socket_->flush();
+-    readSocketTag();
++    socket_->waitForBytesWritten();
+ 
+     return true;
+ }
+-- 
+2.43.0
+

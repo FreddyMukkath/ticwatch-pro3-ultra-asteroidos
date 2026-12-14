@@ -1,0 +1,84 @@
+From 303bc729fcd4d2348facedcded5d5a3867ebf0ed Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:27:03 +0000
+Subject: [PATCH 08/11] hwc2: QPA_HWC2_DOZE_UPDATE_MODE=doze updates always-on
+ frames in DOZE instead of ON
+
+With QPA_HWC2_FORCE_DOZE_UPDATE the display is switched to ON for every frame
+while dozing. On panels whose kernel driver enables idle mode in both doze
+states (msm mdss, ICNA3310 on the TicWatch Pro 3 Ultra) ON leaves idle mode
+and back for every frame, which shows as a blink. Also return to DOZE_SUSPEND
+when validate or accept fails.
+---
+ hwcomposer/hwcomposer_backend_v20.cpp | 19 ++++++++++++++++---
+ 1 file changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer_backend_v20.cpp b/hwcomposer/hwcomposer_backend_v20.cpp
+index db25e02..6ae293b 100644
+--- a/hwcomposer/hwcomposer_backend_v20.cpp
++++ b/hwcomposer/hwcomposer_backend_v20.cpp
+@@ -119,6 +119,7 @@ class HWC2Window : public HWComposerNativeWindow
+         bool m_syncBeforeSet;
+         HwComposerBackend_v20 *m_backend;
+         bool m_dozeWorkaround;
++        int m_dozeUpdateMode;
+     protected:
+         void present(HWComposerNativeWindowBuffer *buffer);
+ 
+@@ -145,6 +146,11 @@ HWC2Window::HWC2Window(unsigned int width, unsigned int height,
+     setBufferCount(bufferCount);
+     m_syncBeforeSet = qEnvironmentVariableIsSet("QPA_HWC_SYNC_BEFORE_SET");
+     m_dozeWorkaround = qEnvironmentVariableIsSet("QPA_HWC2_FORCE_DOZE_UPDATE");
++    // Power mode used for the doze workaround's update. ON takes a panel out of its low-power
++    // idle mode for every always-on frame, which shows as a blink on some AMOLED panels.
++    // QPA_HWC2_DOZE_UPDATE_MODE=doze updates in DOZE instead, where the panel can stay in idle mode.
++    m_dozeUpdateMode = qgetenv("QPA_HWC2_DOZE_UPDATE_MODE") == "doze"
++            ? HWC2_POWER_MODE_DOZE : HWC2_POWER_MODE_ON;
+ }
+ 
+ HWC2Window::~HWC2Window()
+@@ -175,26 +181,33 @@ void HWC2Window::present(HWComposerNativeWindowBuffer *buffer)
+ 
+     // Some devices don't support updating the display while it's in doze mode,
+     // transition the display temporarily on to update it.
+-    if (m_dozeWorkaround && m_backend->isDozing()) {
+-        hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_ON);
++    const bool dozeUpdate = m_dozeWorkaround && m_backend->isDozing();
++    if (dozeUpdate) {
++        hwc2_compat_display_set_power_mode(hwcDisplay, m_dozeUpdateMode);
+     }
+ 
+     error = hwc2_compat_display_validate(hwcDisplay, &numTypes,
+                                                     &numRequests);
+     if (error != HWC2_ERROR_NONE && error != HWC2_ERROR_HAS_CHANGES) {
+         qDebug("prepare: validate failed for display %d: %d", displayId, error);
++        if (dozeUpdate)
++            hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_DOZE_SUSPEND);
+         return;
+     }
+ 
+     if (numTypes || numRequests) {
+         qDebug("prepare: validate required changes for display %d: %d",
+                displayId, error);
++        if (dozeUpdate)
++            hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_DOZE_SUSPEND);
+         return;
+     }
+ 
+     error = hwc2_compat_display_accept_changes(hwcDisplay);
+     if (error != HWC2_ERROR_NONE) {
+         qDebug("prepare: acceptChanges failed: %d", error);
++        if (dozeUpdate)
++            hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_DOZE_SUSPEND);
+         return;
+     }
+ 
+@@ -222,7 +235,7 @@ void HWC2Window::present(HWComposerNativeWindowBuffer *buffer)
+ 
+     setFenceBufferFd(buffer, presentFence);
+ 
+-    if (m_dozeWorkaround && m_backend->isDozing()) {
++    if (dozeUpdate) {
+         hwc2_compat_display_set_power_mode(hwcDisplay, HWC2_POWER_MODE_DOZE_SUSPEND);
+     }
+ }

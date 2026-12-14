@@ -1,0 +1,261 @@
+From cb72763a5dad7a5628911434ff0f56a5c00a274d Mon Sep 17 00:00:00 2001
+From: FreddyMukkath <32348584+FreddyMukkath@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 18:34:53 +0000
+Subject: [PATCH 11/11] hwc2: doze brightness: watcher thread for wake-up and
+ outside writes
+
+set_power_mode(ON) returns ~100 ms after the panel has left its idle mode, so
+restoring the level afterwards showed a dip at half brightness. mce also writes
+a new level on wake-up while the panel is still in idle mode (double
+brightness). A small thread now runs while dozing: it scales any new level
+(20 ms poll), and on wake-up restores the level as soon as the panel state in
+/sys/class/graphics/fb0/show_blank_event reads on (1 ms poll).
+---
+ hwcomposer/hwcomposer_backend_v20.cpp | 143 +++++++++++++++++++++-----
+ hwcomposer/hwcomposer_backend_v20.h   |  20 +++-
+ 2 files changed, 137 insertions(+), 26 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer_backend_v20.cpp b/hwcomposer/hwcomposer_backend_v20.cpp
+index 7438fe1..25c65a0 100644
+--- a/hwcomposer/hwcomposer_backend_v20.cpp
++++ b/hwcomposer/hwcomposer_backend_v20.cpp
+@@ -56,6 +56,8 @@
+ #include <unistd.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
++#include <chrono>
+ 
+ // #ifdef HWC_PLUGIN_HAVE_HWCOMPOSER1_API
+ 
+@@ -269,6 +271,26 @@ static bool writeBacklight(const QByteArray &path, int value)
+     return ok;
+ }
+ 
++static int scaleBacklight(int value, int percent)
++{
++    return qMax(1, (value * percent + 50) / 100);
++}
++
++// msm mdss: /sys/class/graphics/fb0/show_blank_event reads "panel_power_on = <state>", 1 = on (not low power)
++static bool panelPoweredOn(const QByteArray &path)
++{
++    char buf[64] = {0};
++    int fd = open(path.constData(), O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return false;
++    ssize_t n = read(fd, buf, sizeof(buf) - 1);
++    close(fd);
++    if (n <= 0)
++        return false;
++    const char *eq = strchr(buf, '=');
++    return eq && atoi(eq + 1) == 1;
++}
++
+ HwComposerBackend_v20::HwComposerBackend_v20(hw_module_t *hwc_module, power_module_t *pw_device, void *libminisf)
+     : HwComposerBackend(hwc_module, libminisf)
+     , hwc2_device(NULL)
+@@ -276,16 +298,21 @@ HwComposerBackend_v20::HwComposerBackend_v20(hw_module_t *hwc_module, power_modu
+     , hwc2_primary_display(NULL)
+     , hwc2_primary_layer(NULL)
+     , m_displayOff(true)
++    , m_blPhase(0)
++    , m_blOnReturned(false)
+     , m_savedBrightness(-1)
+     , m_dozeBrightness(-1)
+ {
+-    // Some panels (ICNA3310 on the TicWatch Pro 3 Ultra) show the same backlight value brighter in their
+-    // idle mode, which the kernel uses while dozing. QPA_HWC2_DOZE_BRIGHTNESS=<percent> scales the
+-    // backlight just before dozing and restores it just after waking, so always-on matches the screen.
++    // Some panels (ICNA3310 on the TicWatch Pro 3 Ultra) show the same backlight value about twice as
++    // bright in their idle mode, which the kernel uses while dozing. QPA_HWC2_DOZE_BRIGHTNESS=<percent>
++    // scales the backlight while dozing, so always-on matches the screen (see dozeBacklightStart).
+     m_dozeBrightnessPercent = qBound(0, qgetenv("QPA_HWC2_DOZE_BRIGHTNESS").toInt(), 100);
+     m_backlightPath = qgetenv("QPA_HWC2_BACKLIGHT_PATH");
+     if (m_backlightPath.isEmpty())
+         m_backlightPath = "/sys/class/leds/lcd-backlight/brightness";
++    m_panelStatePath = qgetenv("QPA_HWC2_PANEL_STATE_PATH");
++    if (m_panelStatePath.isEmpty())
++        m_panelStatePath = "/sys/class/graphics/fb0/show_blank_event";
+     procs = new HwcProcs_v20();
+     procs->on_vsync_received = hwc2_callback_vsync;
+     procs->on_hotplug_received = hwc2_callback_hotplug;
+@@ -317,6 +344,10 @@ HwComposerBackend_v20::HwComposerBackend_v20(hw_module_t *hwc_module, power_modu
+ 
+ HwComposerBackend_v20::~HwComposerBackend_v20()
+ {
++    // Stop the backlight thread (restores the level from before dozing).
++    dozeBacklightWake();
++    dozeBacklightWoken();
++
+     hwc2_compat_display_set_vsync_enabled(hwc2_primary_display, HWC2_VSYNC_DISABLE);
+ 
+     hwc2_compat_display_set_power_mode(hwc2_primary_display, HWC2_POWER_MODE_OFF);
+@@ -399,18 +430,9 @@ HwComposerBackend_v20::sleepDisplay(bool sleep)
+ 
+         m_dozing = m_ambientMode;
+ 
+-        // Lower the backlight first, so the panel never shows the full value in idle mode. Only once:
+-        // a second sleep call while already lowered must not scale it again.
+-        if (m_ambientMode && m_dozeBrightnessPercent > 0 && m_savedBrightness < 0) {
+-            int current = readBacklight(m_backlightPath);
+-            if (current > 0) {
+-                int scaled = qMax(1, (current * m_dozeBrightnessPercent + 50) / 100);
+-                if (writeBacklight(m_backlightPath, scaled)) {
+-                    m_savedBrightness = current;
+-                    m_dozeBrightness = scaled;
+-                }
+-            }
+-        }
++        // Lower the backlight first, so the panel never shows the full value in idle mode.
++        if (m_ambientMode)
++            dozeBacklightStart();
+ 
+         int powerMode = m_ambientMode ? HWC2_POWER_MODE_DOZE_SUSPEND : HWC2_POWER_MODE_OFF;
+         hwc2_compat_display_set_power_mode(hwc2_primary_display, powerMode);
+@@ -424,22 +446,97 @@ HwComposerBackend_v20::sleepDisplay(bool sleep)
+         if (pwr_device) {
+             pwr_device->setInteractive(pwr_device, true);
+         }
++        // The backlight thread restores the level as soon as the panel has left its idle mode.
++        dozeBacklightWake();
+         hwc2_compat_display_set_power_mode(hwc2_primary_display, HWC2_POWER_MODE_ON);
++        dozeBacklightWoken();
++
++        // If we have pending updates, make sure those start happening now..
++        if (m_pendingUpdate.size()) {
++            hwc2_compat_display_set_vsync_enabled(hwc2_primary_display, HWC2_VSYNC_ENABLE);
++            m_vsyncTimeout.start(50, this);
++        }
++    }
++}
+ 
+-        // Restore the backlight right after leaving idle mode, unless something (mce) set a new value
+-        // while dozing.
+-        if (m_savedBrightness > 0) {
++// QPA_HWC2_DOZE_BRIGHTNESS. Called just before the display goes to DOZE_SUSPEND: write the scaled level and
++// start a small thread that, while the panel is in its idle mode, also scales any new level written by
++// someone else (mce writes one on wake-up and for ambient light changes, often before the display is on).
++// On wake-up the thread restores the level as soon as the kernel reports the panel on, which is ~100 ms
++// before set_power_mode(ON) returns. Without write access to the backlight file it does nothing.
++void HwComposerBackend_v20::dozeBacklightStart()
++{
++    if (m_dozeBrightnessPercent <= 0)
++        return;
++    std::unique_lock<std::mutex> lock(m_blMutex);
++    if (m_blPhase != 0)     // already lowered (repeated sleep call)
++        return;
++    int current = readBacklight(m_backlightPath);
++    if (current <= 0)
++        return;
++    int scaled = scaleBacklight(current, m_dozeBrightnessPercent);
++    if (!writeBacklight(m_backlightPath, scaled))
++        return;
++    m_savedBrightness = current;
++    m_dozeBrightness = scaled;
++    m_blPhase = 1;
++    m_blOnReturned = false;
++    lock.unlock();
++    if (m_blThread.joinable())
++        m_blThread.join();
++    m_blThread = std::thread(&HwComposerBackend_v20::dozeBacklightLoop, this);
++}
++
++// Just before set_power_mode(ON): the thread starts watching the panel state every millisecond.
++void HwComposerBackend_v20::dozeBacklightWake()
++{
++    {
++        std::lock_guard<std::mutex> lock(m_blMutex);
++        if (m_blPhase != 1)
++            return;
++        m_blPhase = 2;
++    }
++    m_blCond.notify_all();
++}
++
++// After set_power_mode(ON) has returned: the panel is on in any case, finish and wait for the thread.
++void HwComposerBackend_v20::dozeBacklightWoken()
++{
++    {
++        std::lock_guard<std::mutex> lock(m_blMutex);
++        if (m_blPhase == 1)
++            m_blPhase = 2;
++        m_blOnReturned = true;
++    }
++    m_blCond.notify_all();
++    if (m_blThread.joinable())
++        m_blThread.join();
++}
++
++void HwComposerBackend_v20::dozeBacklightLoop()
++{
++    std::unique_lock<std::mutex> lock(m_blMutex);
++    for (;;) {
++        if (m_blPhase == 2 && (m_blOnReturned || panelPoweredOn(m_panelStatePath))) {
++            // The panel has left its idle mode: back to the level from before, unless someone else set
++            // a new one that is still unscaled.
+             if (readBacklight(m_backlightPath) == m_dozeBrightness)
+                 writeBacklight(m_backlightPath, m_savedBrightness);
+             m_savedBrightness = -1;
+             m_dozeBrightness = -1;
++            m_blPhase = 0;
++            return;
+         }
+-
+-        // If we have pending updates, make sure those start happening now..
+-        if (m_pendingUpdate.size()) {
+-            hwc2_compat_display_set_vsync_enabled(hwc2_primary_display, HWC2_VSYNC_ENABLE);
+-            m_vsyncTimeout.start(50, this);
++        // Still in idle mode: a new level from elsewhere would show at double brightness, scale it too.
++        int current = readBacklight(m_backlightPath);
++        if (current > 0 && current != m_dozeBrightness) {
++            int scaled = scaleBacklight(current, m_dozeBrightnessPercent);
++            if (writeBacklight(m_backlightPath, scaled)) {
++                m_savedBrightness = current;
++                m_dozeBrightness = scaled;
++            }
+         }
++        m_blCond.wait_for(lock, std::chrono::milliseconds(m_blPhase == 2 ? 1 : 20));
+     }
+ }
+ 
+diff --git a/hwcomposer/hwcomposer_backend_v20.h b/hwcomposer/hwcomposer_backend_v20.h
+index 89dad69..6373535 100644
+--- a/hwcomposer/hwcomposer_backend_v20.h
++++ b/hwcomposer/hwcomposer_backend_v20.h
+@@ -53,6 +53,10 @@
+ #include <QObject>
+ #include <QBasicTimer>
+ 
++#include <condition_variable>
++#include <mutex>
++#include <thread>
++
+ class HwcProcs_v20;
+ class QWindow;
+ 
+@@ -96,11 +100,21 @@ private:
+ 
+     bool m_displayOff;
+     bool m_dozing;
+-    // QPA_HWC2_DOZE_BRIGHTNESS: backlight scaling while dozing (see sleepDisplay)
++    // QPA_HWC2_DOZE_BRIGHTNESS: backlight scaling while dozing (see dozeBacklightStart)
++    void dozeBacklightStart();
++    void dozeBacklightWake();
++    void dozeBacklightWoken();
++    void dozeBacklightLoop();
+     int m_dozeBrightnessPercent;
+     QByteArray m_backlightPath;
+-    int m_savedBrightness;
+-    int m_dozeBrightness;
++    QByteArray m_panelStatePath;
++    std::thread m_blThread;
++    std::mutex m_blMutex;
++    std::condition_variable m_blCond;
++    int m_blPhase;          // 0 not scaled, 1 dozing, 2 waking up
++    bool m_blOnReturned;    // set when set_power_mode(ON) has returned
++    int m_savedBrightness;  // level to restore on wake-up
++    int m_dozeBrightness;   // scaled level written while dozing
+     QBasicTimer m_deliverUpdateTimeout;
+     QBasicTimer m_vsyncTimeout;
+     QSet<QWindow *> m_pendingUpdate;

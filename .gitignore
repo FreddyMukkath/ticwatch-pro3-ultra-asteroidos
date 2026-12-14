@@ -5,3 +5,12 @@ private/
 # vendor firmware: never commit
 firmware/
 backups/
+# display/build.sh: sources, headers, libraries pulled from the watch, and builds
+display/src/
+display/android-headers/
+display/watch-libs/
+display/pkgconfig/
+display/build-*/
+display/idle-guard/panel-idle-guard
+mcu/logs/
+mcu/*/build/

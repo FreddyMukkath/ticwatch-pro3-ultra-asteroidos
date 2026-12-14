@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(stepprobe LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core Sensors)
+add_executable(stepprobe main.cpp)
+target_link_libraries(stepprobe Qt6::Core Qt6::Sensors)

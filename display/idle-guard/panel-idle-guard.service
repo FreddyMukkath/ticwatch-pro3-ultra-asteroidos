@@ -1,0 +1,16 @@
+# Workbench (devices/ticwatch-pro3-ultra/display/idle-guard): keep the panel out of its idle mode in always-on,
+# so always-on has the main screen's brightness. Sends only DCS 38 00, only when always-on starts.
+# Remove: display/idle-guard/install.sh remove (the panel then uses idle mode again from the next standby).
+[Unit]
+Description=Workbench panel idle guard (always-on brightness)
+Wants=sys-kernel-debug.mount
+After=sys-kernel-debug.mount
+ConditionPathExists=/sys/kernel/debug/mdp/panel_reg
+
+[Service]
+ExecStart=/usr/sbin/panel-idle-guard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(qmlprobe LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Core Qml)
+add_executable(qmlprobe main.cpp)
+target_link_libraries(qmlprobe Qt6::Core Qt6::Qml)
