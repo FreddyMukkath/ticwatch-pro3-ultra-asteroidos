@@ -15,6 +15,11 @@ brightness jump is reported in [meta-smartwatch#413](https://github.com/Asteroid
 Both are reversible and change no AsteroidOS file: the plugin is loaded from the watch user's home, and the
 service adds two new files.
 
+**Known bug (found 2026-12-15):** patch 0008 can undo a wake-up. If you wake the watch while an always-on update is
+being drawn, the plugin may put the display straight back into its always-on state. It needs a wake-up within a
+fraction of a second, so it should be rare; sleeping and waking the watch again puts it right. A fix is written
+and will be added here once it has run on the watch.
+
 ## 1. The blink
 
 **Cause.** AsteroidOS sets `QPA_HWC2_FORCE_DOZE_UPDATE=1` for rubyfish
