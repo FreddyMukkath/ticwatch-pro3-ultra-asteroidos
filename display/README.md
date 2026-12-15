@@ -1,8 +1,11 @@
 # Always-on display fixes for the TicWatch Pro 3 Ultra (AsteroidOS)
 
 Two problems with AsteroidOS's always-on screen on this watch, and what fixes them. Both come from the
-AMOLED panel's (ICNA3310) low-power **idle mode**. Tested on AsteroidOS 2.2-nightly 20261130; nothing here
-is upstream yet.
+AMOLED panel's (ICNA3310) low-power **idle mode**. Tested on AsteroidOS 2.2-nightly 20261130.
+
+**Upstream:** the blink fix was submitted to AsteroidOS on 2026-12-14 as [meta-asteroid#363](https://github.com/AsteroidOS/meta-asteroid/pull/363)
+(the plugin) and [meta-smartwatch#414](https://github.com/AsteroidOS/meta-smartwatch/pull/414) (turning it on for this watch). The
+brightness jump is reported in [meta-smartwatch#413](https://github.com/AsteroidOS/meta-smartwatch/issues/413). Follow those links for their current state.
 
 | Problem | Fix | Files |
 |---|---|---|
@@ -23,8 +26,11 @@ service adds two new files.
 **both** doze states: LP1 (`HWC2_POWER_MODE_DOZE`) and LP2 (`DOZE_SUSPEND`).
 
 **Change** (`patches/0008`, one file): `QPA_HWC2_DOZE_UPDATE_MODE=doze` makes the workaround update in
-`HWC2_POWER_MODE_DOZE` instead of `ON`. Without the variable the plugin behaves exactly like the stock one.
-It also returns to `DOZE_SUSPEND` when validate/accept fails (the stock code stayed in `ON` then).
+`HWC2_POWER_MODE_DOZE` instead of `ON`. Without the variable, always-on updates still go through `ON`, as in the
+stock plugin.
+
+One change applies with or without the variable: when an always-on update fails (validate or accept), the plugin
+now returns to `DOZE_SUSPEND`. The stock code stayed in `ON`.
 
 Measured (`qpa-test.sh measure`, always-on, stock Nordic face):
 

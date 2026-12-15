@@ -22,6 +22,8 @@ and `tz`, and there is no public Qualcomm EDL loader for this watch, so a failur
   AsteroidOS's qt6-qpa-hwcomposer-plugin) removes the blink at every always-on update, and a small root
   service, `panel-idle-guard`, stops always-on from turning about twice as bright a moment after it starts.
   Both come from the panel's low-power idle mode. Build script, test script, installer and measurements.
+  The blink fix is submitted to AsteroidOS: [meta-asteroid#363](https://github.com/AsteroidOS/meta-asteroid/pull/363)
+  and [meta-smartwatch#414](https://github.com/AsteroidOS/meta-smartwatch/pull/414).
 - [`ESSENTIAL-MODE-AND-PEDOMETER.md`](ESSENTIAL-MODE-AND-PEDOMETER.md): the sensor hub (nanohub MCU) and the
   second, monochrome display. Mobvoi's **Essential mode** works on AsteroidOS through AsteroidOS's own
   `lcd-tools` (it needs root); a time-sync storm fixed; how steps reach a watch face. Tools in `mcu/`:
