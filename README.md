@@ -1,5 +1,7 @@
 # AsteroidOS on the TicWatch Pro 3 Ultra (`rubyfish`) from Wear OS 3.5
 
+[![checks](https://github.com/FreddyMukkath/ticwatch-pro3-ultra-asteroidos/actions/workflows/checks.yml/badge.svg)](https://github.com/FreddyMukkath/ticwatch-pro3-ultra-asteroidos/actions/workflows/checks.yml)
+
 Notes and tools from moving a TicWatch Pro 3 Ultra (WH12018) that had taken the Wear OS 3.5 update to
 [AsteroidOS](https://asteroidos.org). AsteroidOS's install guide doesn't cover 3.5. On the 3.5
 bootloader (`rubyfish-06.02.06.04.08`), AsteroidOS and TWRP both bootloop. The way through is a full
